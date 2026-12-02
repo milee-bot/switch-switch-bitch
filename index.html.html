@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switch Puzzle</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  padding: 14px 10px 24px;
+  background: #090909;
+  color: #fff;
+  font-family: Arial, Helvetica, sans-serif;
+}
+main { width: min(94vw, 650px); margin: 0 auto; }
+h1 {
+  margin: 5px 0 12px;
+  text-align: center;
+  font-size: clamp(25px, 5vw, 34px);
+  font-weight: 900;
+  letter-spacing: .02em;
+}
+.timers {
+  display: flex;
+  justify-content: center;
+  gap: 26px;
+  margin: 0 0 13px;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.timer { white-space: nowrap; }
+.board-frame {
+  padding: 5px;
+  border: 6px solid #ed292f;
+  border-radius: 14px;
+  background: #161616;
+}
+.board {
+  position: relative;
+  display: grid;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: #303030;
+  border: 3px solid #090909;
+}
+.cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid #101010;
+  border-radius: 0;
+  background: #303030;
+  cursor: pointer;
+  touch-action: manipulation;
+  z-index: auto;
+}
+.cell:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.paths {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+.marker {
+  position: absolute;
+  z-index: 2;
+  width: 66%;
+  height: 66%;
+  left: 17%;
+  top: 17%;
+  background: var(--station-color);
+  border: 2px solid #151515;
+  pointer-events: none;
+}
+.circle { border-radius: 50%; }
+.triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.square { border-radius: 2px; }
+.pentagon { clip-path: polygon(50% 0, 100% 38%, 81% 100%, 19% 100%, 0 38%); }
+.star { clip-path: polygon(50% 0, 62% 35%, 100% 35%, 69% 57%, 81% 100%, 50% 73%, 19% 100%, 31% 57%, 0 35%, 38% 35%); }
+.hexagon { clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
+.diamond { transform: scale(.75) rotate(45deg); }
+.instructions {
+  margin: 13px 0 12px;
+  color: #f0f0f0;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.buttons { display: flex; justify-content: center; gap: 10px; }
+button.action {
+  min-width: 116px;
+  padding: 10px 20px;
+  border: 3px solid #8d1118;
+  border-radius: 10px;
+  background: #f02732;
+  color: white;
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 800;
+  cursor: pointer;
+}
+button.action:active { background: #c91e28; }
+button.action[hidden] { display: none; }
+.status {
+  min-height: 20px;
+  margin-top: 10px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+}
+@media (max-width: 420px) {
+  .timers { gap: 14px; font-size: 12px; }
+  .board-frame { border-width: 5px; padding: 4px; }
+  .instructions { font-size: 13px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="roundTitle">SWITCH 1/4</h1>
+  <div class="timers">
+    <div class="timer">ROUND: <span id="roundTimer">00:00.0</span></div>
+    <div class="timer">TOTAL: <span id="totalTimer">00:00.0</span></div>
+  </div>
+  <div class="board-frame">
+    <div id="board" class="board" aria-label="Switch puzzle board"></div>
+  </div>
+  <p class="instructions">
+    Connect each pair of matching stations. Lines cannot cross and every square must be used.
+    Tap a station, then tap neighboring squares to draw its path. Tap the previous square to undo.
+  </p>
+  <div class="buttons">
+    <button id="startButton" class="action" type="button">START</button>
+    <button id="resetButton" class="action" type="button">RESET</button>
+    <button id="nextButton" class="action" type="button" hidden>NEXT</button>
+  </div>
+  <div id="status" class="status" aria-live="polite"></div>
+  <section id="leaderboard" hidden style="margin:16px auto 0;max-width:360px;text-align:center">
+    <h2 style="font-size:18px;margin:0 0 8px">Times</h2>
+    <div id="leaderboardRows" style="font-size:14px;line-height:1.8"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+const ROUND_SIZES = [6, 7, 9, 10];
+const PAIR_COUNTS = [4, 5, 6, 7];
+const COLORS = [
+  "#45d34f", "#f13a35", "#3988f5", "#ed62c7",
+  "#a44ce8", "#ffad35", "#f4d43a", "#44d4dd"
+];
+const SHAPES = ["triangle", "circle", "square", "pentagon", "hexagon", "star", "diamond", "triangle"];
+
+const board = document.getElementById("board");
+const title = document.getElementById("roundTitle");
+const roundTimer = document.getElementById("roundTimer");
+const totalTimer = document.getElementById("totalTimer");
+const statusText = document.getElementById("status");
+const startButton = document.getElementById("startButton");
+const resetButton = document.getElementById("resetButton");
+const nextButton = document.getElementById("nextButton");
+const leaderboard = document.getElementById("leaderboard");
+const leaderboardRows = document.getElementById("leaderboardRows");
+
+let roundIndex = 0;
+let puzzle;
+let paths = new Map();
+let activePath = null;
+let endpointAt = new Map();
+let completed = false;
+let gameStarted = false;
+let overallStartedAt = null;
+let roundStartedAt = null;
+let overallStoppedAt = null;
+let roundStoppedAt = null;
+let roundTimes = [];
+
+function formatTime(milliseconds) {
+  const ms = Math.max(0, milliseconds);
+  const minutes = Math.floor(ms / 60000);
+  const seconds = Math.floor(ms / 1000) % 60;
+  const tenth = Math.floor(ms / 100) % 10;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${tenth}`;
+}
+
+function elapsed(start, stop) {
+  if (start === null) return 0;
+  return (stop ?? performance.now()) - start;
+}
+
+function startTimers() {
+  const now = performance.now();
+  if (overallStartedAt === null) overallStartedAt = now;
+  if (roundStartedAt === null) roundStartedAt = now;
+}
+
+function updateTimers() {
+  roundTimer.textContent = formatTime(elapsed(roundStartedAt, roundStoppedAt));
+  totalTimer.textContent = formatTime(elapsed(overallStartedAt, overallStoppedAt));
+}
+setInterval(updateTimers, 100);
+
+function getNeighbors(index, size) {
+  const row = Math.floor(index / size);
+  const col = index % size;
+  const result = [];
+  if (row > 0) result.push(index - size);
+  if (row < size - 1) result.push(index + size);
+  if (col > 0) result.push(index - 1);
+  if (col < size - 1) result.push(index + 1);
+  return result;
+}
+
+// Build a guaranteed full-board route, then split it into matching pairs.
+function makePuzzle(size, pairCount) {
+  const route = [];
+  const vertical = Math.random() < 0.5;
+  for (let outer = 0; outer < size; outer++) {
+    const innerValues = Array.from({ length: size }, (_, i) => i);
+    if (outer % 2 === 1) innerValues.reverse();
+    for (const inner of innerValues) {
+      route.push(vertical ? inner * size + outer : outer * size + inner);
+    }
+  }
+
+  const rotate = Math.floor(Math.random() * 4);
+  const flipX = Math.random() < 0.5;
+  const flipY = Math.random() < 0.5;
+  const transformed = route.map(index => {
+    let row = Math.floor(index / size);
+    let col = index % size;
+    if (flipX) col = size - 1 - col;
+    if (flipY) row = size - 1 - row;
+    if (rotate === 1) [row, col] = [col, size - 1 - row];
+    if (rotate === 2) [row, col] = [size - 1 - row, size - 1 - col];
+    if (rotate === 3) [row, col] = [size - 1 - col, row];
+    return row * size + col;
+  });
+  if (Math.random() < 0.5) transformed.reverse();
+
+  const baseLength = Math.floor((size * size) / pairCount);
+  let extras = (size * size) % pairCount;
+  const lengths = Array(pairCount).fill(baseLength);
+  const extraOrder = Array.from({ length: pairCount }, (_, i) => i)
+    .sort(() => Math.random() - 0.5);
+  for (let i = 0; i < extras; i++) lengths[extraOrder[i]]++;
+
+  const pairs = [];
+  let offset = 0;
+  for (let id = 0; id < pairCount; id++) {
+    const cells = transformed.slice(offset, offset + lengths[id]);
+    offset += lengths[id];
+    pairs.push({
+      id,
+      cells,
+      start: cells[0],
+      end: cells[cells.length - 1],
+      color: COLORS[id % COLORS.length],
+      shape: SHAPES[id % SHAPES.length]
+    });
+  }
+  return { size, pairs };
+}
+
+function ownerOf(index) {
+  for (const [id, path] of paths.entries()) {
+    if (path.cells.includes(index)) return id;
+  }
+  return null;
+}
+
+function renderBoard() {
+  const size = puzzle.size;
+  board.style.gridTemplateColumns = `repeat(${size}, minmax(0, 1fr))`;
+  board.innerHTML = "";
+  endpointAt = new Map();
+
+  for (const pair of puzzle.pairs) {
+    endpointAt.set(pair.start, pair);
+    endpointAt.set(pair.end, pair);
+  }
+
+  for (let index = 0; index < size * size; index++) {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "cell";
+    cell.setAttribute("aria-label", `Row ${Math.floor(index / size) + 1}, column ${index % size + 1}`);
+    const endpoint = endpointAt.get(index);
+    if (endpoint) {
+      const marker = document.createElement("span");
+      marker.className = `marker ${endpoint.shape}`;
+      marker.style.setProperty("--station-color", endpoint.color);
+      cell.appendChild(marker);
+    }
+    cell.dataset.index = index;
+    board.appendChild(cell);
+  }
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("class", "paths");
+  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const allPaths = [...paths.entries()]
+    .filter(([id]) => !activePath || id !== activePath.id)
+    .map(([, path]) => path);
+  if (activePath) allPaths.push({ cells: activePath.cells, color: activePath.color });
+  for (const path of allPaths) {
+    if (path.cells.length < 2) continue;
+    const points = path.cells.map(index => {
+      const row = Math.floor(index / size);
+      const col = index % size;
+      return `${col + 0.5},${row + 0.5}`;
+    }).join(" ");
+    const line = document.createElementNS(svgNS, "polyline");
+    line.setAttribute("points", points);
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", path.color);
+    line.setAttribute("stroke-width", "0.52");
+    line.setAttribute("stroke-linecap", "round");
+    line.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(line);
+  }
+  board.appendChild(svg);
+}
+
+
+let isDragging = false;
+let lastDragCell = null;
+
+function cellAtPoint(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const cell = el && el.closest ? el.closest(".cell") : null;
+  return cell && board.contains(cell) ? Number(cell.dataset.index) : null;
+}
+
+board.addEventListener("pointerdown", event => {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  if (!gameStarted || completed) return;
+
+  const cell = event.target.closest(".cell");
+  if (!cell || !board.contains(cell)) return;
+
+  event.preventDefault();
+  isDragging = true;
+  lastDragCell = Number(cell.dataset.index);
+  tapCell(lastDragCell);
+});
+
+window.addEventListener("pointermove", event => {
+  if (!isDragging) return;
+  const index = cellAtPoint(event.clientX, event.clientY);
+  if (index === null || index === lastDragCell) return;
+  lastDragCell = index;
+  tapCell(index);
+}, { passive: false });
+
+window.addEventListener("pointerup", () => {
+  if (isDragging) finishActivePath();
+  isDragging = false;
+  lastDragCell = null;
+});
+window.addEventListener("pointercancel", () => {
+  if (isDragging) finishActivePath();
+  isDragging = false;
+  lastDragCell = null;
+});
+
+function tapCell(index) {
+  if (completed || !gameStarted) return;
+
+  // Start a new path from a station, or pick up any existing path segment.
+  if (activePath === null) {
+    const pair = endpointAt.get(index);
+    const owner = ownerOf(index);
+
+    if (owner !== null) {
+      const existing = paths.get(owner);
+      const at = existing.cells.indexOf(index);
+      // Edit the existing route in place: keep only the section leading
+      // up to the grabbed square. The rest is removed so redrawing cannot
+      // leave an old tail behind or create overlapping/triangular paths.
+      const prefix = existing.cells.slice(0, at + 1);
+      paths.delete(owner);
+      activePath = {
+        id: owner,
+        cells: prefix,
+        color: existing.color,
+        pickedUp: true,
+        moved: false,
+        oldCells: existing.cells.slice()
+      };
+      statusText.textContent = "Move the line. Release anywhere to leave it there.";
+      renderBoard();
+      return;
+    }
+
+    if (!pair) return;
+
+    const existing = paths.get(pair.id);
+    if (existing) {
+      const oriented = existing.cells.slice();
+      if (index === pair.end) oriented.reverse();
+      paths.delete(pair.id);
+      activePath = {
+        id: pair.id,
+        cells: [index],
+        color: pair.color,
+        pickedUp: true,
+        moved: false,
+        oldCells: existing.cells.slice()
+      };
+    } else {
+      activePath = { id: pair.id, cells: [index], color: pair.color };
+    }
+    statusText.textContent = "";
+    renderBoard();
+    return;
+  }
+
+  const cells = activePath.cells;
+  const last = cells[cells.length - 1];
+
+  if (index === last) return;
+
+  // Backtrack one square.
+  if (cells.length > 1 && index === cells[cells.length - 2]) {
+    cells.pop();
+    if (activePath.pickedUp) activePath.moved = true;
+    renderBoard();
+    return;
+  }
+
+  // Once the route reaches its matching station, it is connected and
+  // cannot be extended out the other side. The backtrack case above remains
+  // available, so the user can retrace the route to edit it.
+  const lastEndpoint = endpointAt.get(last);
+  if (lastEndpoint && lastEndpoint.id === activePath.id && last !== cells[0]) return;
+
+  // Returning to the starting station closes the edit at that station;
+  // do not append a duplicate cell (which would create a loop/triangle).
+  const endpoint = endpointAt.get(index);
+  if (cells.includes(index)) {
+    if (endpoint && endpoint.id === activePath.id && index === cells[0]) {
+      activePath.returnedToStation = true;
+      if (activePath.pickedUp) activePath.moved = true;
+    }
+    return;
+  }
+
+  // Only extend to an adjacent, unoccupied square. Matching stations are
+  // optional endpoints: a path can be released anywhere on the board.
+  if (!getNeighbors(last, puzzle.size).includes(index)) return;
+
+  // Stations belonging to another pair are blocked. A station belonging
+  // to this pair can be entered once; the cells.includes check above stops
+  // the route from visiting it again later.
+  if (endpoint && endpoint.id !== activePath.id) return;
+
+  // No path may cross or overlap any existing path, including its own
+  // saved segments (the active prefix is checked by cells.includes above).
+  const occupiedBy = ownerOf(index);
+  if (occupiedBy !== null) return;
+
+  cells.push(index);
+  if (activePath.pickedUp) activePath.moved = true;
+  renderBoard();
+}
+
+function finishActivePath() {
+  if (!activePath) return;
+
+  // Keep the edited route, even if it was dragged back to its station.
+  // Restore the original only when the user picked it up but never moved it.
+  if (activePath.cells.length > 1 || (activePath.pickedUp && activePath.moved)) {
+    paths.set(activePath.id, {
+      cells: activePath.cells.slice(),
+      color: activePath.color
+    });
+  } else if (activePath.pickedUp && activePath.oldCells) {
+    paths.set(activePath.id, {
+      cells: activePath.oldCells.slice(),
+      color: activePath.color
+    });
+  }
+  activePath = null;
+  renderBoard();
+  checkSolved();
+}
+
+function checkSolved() {
+  if (paths.size !== puzzle.pairs.length) return;
+  const used = new Set();
+  for (const path of paths.values()) {
+    for (const cell of path.cells) used.add(cell);
+  }
+  if (used.size !== puzzle.size * puzzle.size) return;
+
+  completed = true;
+  roundStoppedAt = performance.now();
+  roundTimes[roundIndex] = elapsed(roundStartedAt, roundStoppedAt);
+  updateTimers();
+
+  if (roundIndex < ROUND_SIZES.length - 1) {
+    statusText.textContent = "Complete.";
+    nextButton.textContent = "NEXT";
+  } else {
+    overallStoppedAt = performance.now();
+    updateTimers();
+    statusText.textContent = "All rounds complete!";
+    leaderboardRows.innerHTML = roundTimes.map((time, index) =>
+      `<div>Round ${index + 1}: <strong>${formatTime(time)}</strong></div>`
+    ).join("") + `<div style="border-top:1px solid #555;margin-top:6px;padding-top:6px">Total: <strong>${formatTime(elapsed(overallStartedAt, overallStoppedAt))}</strong></div>`;
+    leaderboard.hidden = false;
+    nextButton.textContent = "PLAY AGAIN";
+  }
+  nextButton.hidden = false;
+}
+
+function loadRound() {
+  puzzle = makePuzzle(ROUND_SIZES[roundIndex], PAIR_COUNTS[roundIndex]);
+  paths = new Map();
+  activePath = null;
+  completed = false;
+  roundStoppedAt = null;
+  // The first round waits for START. Later rounds begin immediately when
+  // NEXT is pressed, while the overall timer continues uninterrupted.
+  roundStartedAt = gameStarted ? performance.now() : null;
+  title.textContent = `SWITCH ${roundIndex + 1}/4`;
+  nextButton.hidden = true;
+  leaderboard.hidden = true;
+  startButton.hidden = gameStarted;
+  startButton.disabled = gameStarted;
+  statusText.textContent = "";
+  renderBoard();
+  updateTimers();
+}
+
+function resetRound() {
+  paths = new Map();
+  activePath = null;
+  completed = false;
+  roundStoppedAt = null;
+  nextButton.hidden = true;
+  leaderboard.hidden = true;
+  statusText.textContent = "";
+  renderBoard();
+  updateTimers();
+}
+
+function restartGame() {
+  roundIndex = 0;
+  roundTimes = [];
+  overallStartedAt = null;
+  overallStoppedAt = null;
+  roundStartedAt = null;
+  roundStoppedAt = null;
+  gameStarted = false;
+  loadRound();
+}
+
+startButton.addEventListener("click", () => {
+  if (gameStarted || completed) return;
+  gameStarted = true;
+  startTimers();
+  startButton.hidden = true;
+  statusText.textContent = "";
+  updateTimers();
+});
+window.addEventListener("pointerup", () => {
+  isDragging = false;
+  lastDragCell = null;
+  if (activePath && activePath.rerouting) {
+    activePath = null;
+    renderBoard();
+  }
+});
+window.addEventListener("pointercancel", () => {
+  isDragging = false;
+  lastDragCell = null;
+});
+resetButton.addEventListener("click", resetRound);
+nextButton.addEventListener("click", () => {
+  if (!completed) return;
+  if (roundIndex === ROUND_SIZES.length - 1) {
+    restartGame();
+    return;
+  }
+  roundIndex++;
+  loadRound();
+});
+
+loadRound();
+</script>
+</body>
+</html>
